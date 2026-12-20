@@ -17,7 +17,7 @@ Terraform                         Databricks bundle
 | --- | --- |
 | [Terraform](infra/main.tf) | Schema, managed volumes, article upload, deletion protection and optional grants. Outputs supply the two paths and input hash. |
 | [Python package](src/document_workflow/) | [Validation](src/document_workflow/validation.py) checks the source bytes and storage. [Processing](src/document_workflow/processing.py) runs the workflow. [Embeddings](src/document_workflow/embeddings.py) calls the model and checks the vector. |
-| [Databricks Asset Bundle](bundle/databricks.yml) | Builds the wheel and deploys the [notebook](bundle/embed.py), job parameters and serverless environment. |
+| [Databricks Asset Bundle](bundle/databricks.yml) | Syncs the wheel and deploys the [notebook](bundle/embed.py), job parameters and serverless environment. |
 | [Pipeline](pipeline.py) | Tests, infrastructure plan and apply, bundle validation and deployment, then a storage probe. No model request during deployment. |
 
 The [cleaned article](raw/profesores.txt) retains the Spanish text. I removed the duplicate byline, repeated pull quotes and excess whitespace. The first personal workspace run produced [one 1,024-dimensional vector](examples/profesores.json) from 6,519 characters. The saved example is linked to the exact input by SHA-256. No chunking or vector index is involved.
@@ -33,7 +33,7 @@ uv run --locked python pipeline.py check
 
 [pyproject.toml](pyproject.toml) defines the package and development tools. Commit [uv.lock](uv.lock) whenever dependencies change. The wheel contains the Python modules from `src/document_workflow`. The Databricks runtime supplies the SDK for model inference.
 
-The [package test](tests/test_package.py) builds a wheel and runs the notebook in an isolated Python interpreter without site packages or the source checkout. On Databricks the job installs the wheel in its serverless environment. The probe returns the installed version, the imported module names and the document hash. The deployment fails if they differ from the expected values. Bump the package version for each new wheel release to avoid stale serverless caches.
+The [package test](tests/test_package.py) builds a wheel and runs the notebook in an isolated Python interpreter without site packages or the source checkout. Both deployment paths build the wheel in `bundle/wheels/` before planning. The bundle syncs it into workspace files. The pipeline checks the uploaded size before the serverless job installs it. The probe returns the installed version, the imported module names and the document hash. The deployment fails if they differ from the expected values. Bump the package version for each new wheel release to avoid stale serverless caches.
 
 ## Deploy or run
 

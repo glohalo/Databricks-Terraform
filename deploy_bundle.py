@@ -1,13 +1,10 @@
 """Deploy only the existing personal bundle from the protected GitHub environment."""
 
 import hashlib
-import json
 import os
 import subprocess
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from pipeline import ROOT, bundle, check_job, probe_bundle
+from pipeline import ROOT, deploy_package
 
 
 def deploy() -> None:
@@ -29,23 +26,7 @@ def deploy() -> None:
         raise ValueError(
             "The article changed. Apply Terraform locally and refresh its outputs."
         )
-    bundle("validate", capture=True)
-    plan = bundle("plan", "-o", "json", capture=True)
-    check_job(json.loads(plan), expected)
-    print("Validated the existing job and the raw document checksum.", flush=True)
-    with TemporaryDirectory() as work:
-        saved = Path(work) / "bundle.json"
-        saved.write_text(plan, encoding="utf-8")
-        bundle(
-            "deploy",
-            "--plan",
-            str(saved),
-            "--fail-on-active-runs",
-            "--auto-approve",
-            capture=True,
-        )
-    print("Bundle deployed. Starting the storage probe.", flush=True)
-    probe_bundle()
+    deploy_package(expected)
     print("Probe passed. No embedding was requested.")
 
 

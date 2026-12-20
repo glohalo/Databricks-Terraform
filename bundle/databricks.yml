@@ -4,6 +4,8 @@ bundle:
   databricks_cli_version: ">= 1.13.0"
 
 variables:
+  wheel_file:
+    description: Filename built by the deployment pipeline
   raw_file:
     description: Source file managed by Terraform
   source_hash:
@@ -17,11 +19,9 @@ variables:
 workspace:
   root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
 
-artifacts:
-  workflow:
-    type: whl
-    path: ..
-    build: uv build --wheel
+sync:
+  include:
+    - wheels/*.whl
 
 resources:
   jobs:
@@ -37,7 +37,7 @@ resources:
           spec:
             environment_version: '5'
             dependencies:
-              - ../dist/*.whl
+              - ${workspace.file_path}/wheels/${var.wheel_file}
       tasks:
         - task_key: probe_and_embed
           environment_key: document_workflow

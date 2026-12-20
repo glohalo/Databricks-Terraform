@@ -34,7 +34,54 @@ def tf(*args: str, capture: bool = False) -> str:
     return command("terraform", *args, cwd=INFRA, capture=capture)
 
 
+def wheel_path() -> Path:
+    return (
+        BUNDLE
+        / "wheels"
+        / f"document_workflow-{version('document-workflow')}-py3-none-any.whl"
+    )
+
+
+def build_wheel() -> None:
+    """Stage the wheel before the CLI computes its file sync set."""
+    wheel = wheel_path()
+    command("uv", "build", "--wheel", "--out-dir", str(wheel.parent))
+    if not wheel.is_file():
+        raise FileNotFoundError(
+            f"Missing wheel for the installed version: {wheel.name}"
+        )
+
+
+def verify_wheel() -> None:
+    """Check that the job dependency exists in workspace files before starting compute."""
+    config = json.loads(bundle("validate", "-o", "json", capture=True))
+    dependency = config["resources"]["jobs"]["embed"]["environments"][0]["spec"][
+        "dependencies"
+    ][0]
+    wheel = wheel_path()
+    if not dependency.endswith(f"/wheels/{wheel.name}"):
+        raise ValueError("The job does not reference the expected wheel.")
+    status = json.loads(
+        command(
+            "databricks",
+            "workspace",
+            "get-status",
+            dependency,
+            "-o",
+            "json",
+            capture=True,
+        )
+    )
+    if (
+        status.get("object_type") != "FILE"
+        or status.get("size") != wheel.stat().st_size
+    ):
+        raise RuntimeError("The deployed wheel is missing or has an unexpected size.")
+    print(f"Verified the uploaded wheel: {wheel.name}", flush=True)
+
+
 def bundle(action: str, *args: str, capture: bool = False) -> str:
+    os.environ["BUNDLE_VAR_wheel_file"] = wheel_path().name
     return command(
         "databricks", "bundle", action, "-t", TARGET, *args, cwd=BUNDLE, capture=capture
     )
@@ -131,6 +178,30 @@ def probe_bundle() -> None:
     )
 
 
+def deploy_package(expected: str) -> None:
+    """Deploy the same verified wheel and checked plan locally and on GitHub."""
+    quiet = bool(os.environ.get("GITHUB_ACTIONS"))
+    build_wheel()
+    bundle("validate", capture=quiet)
+    plan = bundle("plan", "-o", "json", capture=True)
+    check_job(json.loads(plan), expected)
+    with TemporaryDirectory() as work:
+        saved = Path(work) / "bundle.json"
+        saved.write_text(plan, encoding="utf-8")
+        bundle(
+            "deploy",
+            "--plan",
+            str(saved),
+            "--fail-on-active-runs",
+            "--auto-approve",
+            capture=quiet,
+        )
+    verify_wheel()
+    if not quiet:
+        bundle("summary")
+    probe_bundle()
+
+
 def deploy(bootstrap: bool) -> None:
     expected = os.environ.get("DEMO_JOB_ID", "")
     if bootstrap and (expected or os.environ.get("GITHUB_ACTIONS")):
@@ -149,16 +220,7 @@ def deploy(bootstrap: bool) -> None:
         check_changes(json.loads(tf("show", "-json", infra_plan, capture=True)))
         tf("apply", "-input=false", infra_plan)
         load_outputs()
-        bundle("validate")
-        plan = bundle("plan", "-o", "json", capture=True)
-        check_job(json.loads(plan), expected)
-        saved = Path(work) / "bundle.json"
-        saved.write_text(plan, encoding="utf-8")
-        bundle(
-            "deploy", "--plan", str(saved), "--fail-on-active-runs", "--auto-approve"
-        )
-        bundle("summary")
-    probe_bundle()
+    deploy_package(expected)
 
 
 def main() -> None:

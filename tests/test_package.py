@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from pipeline import ROOT, probe_bundle
+from pipeline import ROOT, probe_bundle, verify_wheel
 
 # -I -S keeps the editable install, site packages and checkout off sys.path.
 NOTEBOOK_SMOKE = """
@@ -100,3 +100,23 @@ class PackageTests(unittest.TestCase):
             with self.subTest(override=override), self.assertRaises(RuntimeError):
                 cli.return_value = json.dumps({**report, **override})
                 probe_bundle()
+
+    @patch("pipeline.command")
+    @patch("pipeline.bundle")
+    @patch("pipeline.wheel_path")
+    def test_require_the_installed_wheel_before_compute(self, local, cli, workspace):
+        with TemporaryDirectory() as work:
+            wheel = Path(work) / "demo.whl"
+            wheel.write_bytes(b"wheel")
+            local.return_value = wheel
+            environment = {
+                "spec": {"dependencies": ["/Workspace/files/wheels/demo.whl"]}
+            }
+            cli.return_value = json.dumps(
+                {"resources": {"jobs": {"embed": {"environments": [environment]}}}}
+            )
+            workspace.return_value = json.dumps({"object_type": "FILE", "size": 0})
+            with self.assertRaises(RuntimeError):
+                verify_wheel()
+            workspace.return_value = json.dumps({"object_type": "FILE", "size": 5})
+            verify_wheel()

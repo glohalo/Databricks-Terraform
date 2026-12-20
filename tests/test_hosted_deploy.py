@@ -6,13 +6,13 @@ from deploy_bundle import deploy
 
 
 class HostedDeployTests(unittest.TestCase):
-    @patch("deploy_bundle.bundle")
+    @patch("deploy_bundle.deploy_package")
     def test_missing_secret_stops_before_workspace_access(self, bundle):
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(ValueError):
             deploy()
         bundle.assert_not_called()
 
-    @patch("deploy_bundle.bundle")
+    @patch("deploy_bundle.deploy_package")
     def test_changed_article_requires_terraform(self, bundle):
         settings = dict(
             DATABRICKS_HOST="test",
