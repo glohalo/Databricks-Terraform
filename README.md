@@ -1,5 +1,7 @@
 # Databricks & Terraform
 
+[Install the package](#install-the-python-package) · [Deploy the job](#deploy-or-run) · [Releases](https://github.com/glohalo/Databricks-Terraform/releases)
+
 One Spanish article, one document embedding. I used *El rol de los profesores en la era digital* by Gloria Carrascal (12 April 2025) to test whether a job can verify its input and storage before making a model request.
 
 ```text
@@ -21,6 +23,24 @@ Terraform                         Databricks bundle
 | [Pipeline](pipeline.py) | Tests, infrastructure plan and apply, bundle validation and deployment, then a storage probe. No model request during deployment. |
 
 The [cleaned article](raw/profesores.txt) retains the Spanish text. I removed the duplicate byline, repeated pull quotes and excess whitespace. The first personal workspace run produced [one 1,024-dimensional vector](examples/profesores.json) from 6,519 characters. The saved example is linked to the exact input by SHA-256. No chunking or vector index is involved.
+
+## Install the Python package
+
+[Download v0.1.0 from GitHub Releases](https://github.com/glohalo/Databricks-Terraform/releases/tag/v0.1.0) or install the wheel directly in a Python 3.10+ environment. You can use the validation functions locally without a Databricks account.
+
+```bash
+python -m pip install "https://github.com/glohalo/Databricks-Terraform/releases/download/v0.1.0/document_workflow-0.1.0-py3-none-any.whl#sha256=f29f39e380beda35e6ea4512a4d369f12bbae941b19f51e94ad2e41d74a2c6a1"
+```
+
+With uv, use `uv pip install` in place of `python -m pip install` in an activated virtual environment. Both commands check the wheel against the [published SHA-256 checksum](https://github.com/glohalo/Databricks-Terraform/releases/download/v0.1.0/SHA256SUMS).
+
+Verify that all three modules import and the installed version is `0.1.0`.
+
+```bash
+python -c "from importlib.metadata import version; from document_workflow import processing, validation, embeddings; print(version('document-workflow'))"
+```
+
+The wheel contains the Python library. For Terraform, the Databricks job and the example files, use the [full project ZIP](https://github.com/glohalo/Databricks-Terraform/releases/download/v0.1.0/Databricks-Terraform-0.1.0.zip) and follow [Deploy or run](#deploy-or-run). The deployed notebook uses the Databricks SDK provided by its runtime.
 
 ## Check the project
 
