@@ -12,3 +12,5 @@ __pycache__/
 .local/
 .databricks/
 *.tfstate.lock.info
+/dist/
+*.egg-info/

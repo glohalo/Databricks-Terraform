@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -104,6 +105,32 @@ def check_job(plan: dict, expected: str) -> None:
         raise ValueError("Bootstrap is only for a new job.")
 
 
+def probe_bundle() -> None:
+    """Check imports in the remote interpreter, not just the runner environment."""
+    expected = version("document-workflow")
+    output = bundle("run", "embed", "--params", "probe_only=true", capture=True)
+    # The CLI prints the notebook exit value as the last line.
+    report = json.loads(output.strip().splitlines()[-1] if output.strip() else "{}")
+    modules = {
+        "document_workflow.processing",
+        "document_workflow.validation",
+        "document_workflow.embeddings",
+    }
+    if (
+        report.get("probe") != "passed"
+        or report.get("package_version") != expected
+        or set(report.get("imports", [])) != modules
+        or report.get("sha256") != os.environ["BUNDLE_VAR_source_hash"]
+        or "dimensions" in report
+    ):
+        raise RuntimeError(
+            "The remote package or storage probe did not match the deployment."
+        )
+    print(
+        f"Databricks verified document-workflow {expected}: {', '.join(sorted(modules))}."
+    )
+
+
 def deploy(bootstrap: bool) -> None:
     expected = os.environ.get("DEMO_JOB_ID", "")
     if bootstrap and (expected or os.environ.get("GITHUB_ACTIONS")):
@@ -131,7 +158,7 @@ def deploy(bootstrap: bool) -> None:
             "deploy", "--plan", str(saved), "--fail-on-active-runs", "--auto-approve"
         )
         bundle("summary")
-    bundle("run", "embed", "--params", "probe_only=true")
+    probe_bundle()
 
 
 def main() -> None:
@@ -149,9 +176,10 @@ def main() -> None:
         deploy(bootstrap=action == "bootstrap")
     else:
         load_outputs()
-        bundle(
-            "run", "embed", "--params", f"probe_only={str(action == 'probe').lower()}"
-        )
+        if action == "probe":
+            probe_bundle()
+        else:
+            bundle("run", "embed", "--params", "probe_only=false")
 
 
 if __name__ == "__main__":

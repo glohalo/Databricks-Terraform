@@ -16,20 +16,24 @@ Terraform                         Databricks bundle
 | Layer | What it owns |
 | --- | --- |
 | [Terraform](infra/main.tf) | Schema, managed volumes, article upload, deletion protection and optional grants. Outputs supply the two paths and input hash. |
-| [Databricks Asset Bundle](bundle/databricks.yml) | Serverless job, [notebook](bundle/embed.py), endpoint, parameters, timeout and concurrency. The Databricks SDK comes with the runtime. |
+| [Python package](src/document_workflow/) | [Validation](src/document_workflow/validation.py) checks the source bytes and storage. [Processing](src/document_workflow/processing.py) runs the workflow. [Embeddings](src/document_workflow/embeddings.py) calls the model and checks the vector. |
+| [Databricks Asset Bundle](bundle/databricks.yml) | Builds the wheel and deploys the [notebook](bundle/embed.py), job parameters and serverless environment. |
 | [Pipeline](pipeline.py) | Tests, infrastructure plan and apply, bundle validation and deployment, then a storage probe. No model request during deployment. |
 
 The [cleaned article](raw/profesores.txt) retains the Spanish text. I removed the duplicate byline, repeated pull quotes and excess whitespace. The first personal workspace run produced [one 1,024-dimensional vector](examples/profesores.json) from 6,519 characters. The saved example is linked to the exact input by SHA-256. No chunking or vector index is involved.
 
 ## Check the project
 
-Run from the root with Python 3.13, Terraform 1.7+ and Databricks CLI 1.13.0. The checks use no workspace credentials. Package and provider installation needs internet access.
+Run from the root with [uv](https://docs.astral.sh/uv/), Python 3.13, Terraform 1.7+ and Databricks CLI 1.13.0. Checks run without workspace credentials. Package and provider installation needs internet access.
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe pipeline.py check
+uv sync --locked
+uv run --locked python pipeline.py check
 ```
+
+[pyproject.toml](pyproject.toml) defines the package and development tools. Commit [uv.lock](uv.lock) whenever dependencies change. The wheel contains the Python modules from `src/document_workflow`. The Databricks runtime supplies the SDK for model inference.
+
+The [package test](tests/test_package.py) builds a wheel and runs the notebook in an isolated Python interpreter without site packages or the source checkout. On Databricks the job installs the wheel in its serverless environment. The probe returns the installed version, the imported module names and the document hash. The deployment fails if they differ from the expected values. Bump the package version for each new wheel release to avoid stale serverless caches.
 
 ## Deploy or run
 
@@ -45,18 +49,18 @@ For the **existing deployment**, use the job ID shown in Jobs & Pipelines. Run o
 
 ```powershell
 $env:DEMO_JOB_ID = "<existing job ID>"
-.\.venv\Scripts\python.exe pipeline.py deploy  # both layers and a probe
-.\.venv\Scripts\python.exe pipeline.py probe   # only check the two volumes
-.\.venv\Scripts\python.exe pipeline.py run     # generate and replace the embedding
+uv run --locked python pipeline.py deploy  # both layers and a probe
+uv run --locked python pipeline.py probe   # only check the two volumes
+uv run --locked python pipeline.py run     # generate and replace the embedding
 ```
 
-For a **fresh workspace only**, start in a clean checkout with no existing state or DEMO_JOB_ID. Confirm the schema name is unused and run `python pipeline.py bootstrap` with the virtual environment active. Save the job ID from the bundle summary. The identity needs permission to create the schema, use serverless jobs and query the [embedding endpoint](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models). The probe uses compute. Only a full run requests model inference.
+For a **fresh workspace only**, start in a clean checkout with no existing state or DEMO_JOB_ID. Confirm the schema name is unused and run `uv run --locked python pipeline.py bootstrap`. Save the job ID from the bundle summary. The identity needs permission to create the schema, use serverless jobs and query the [embedding endpoint](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models). The probe uses compute. Only a full run requests model inference.
 
 The owner already has access. For a separate runner, `TF_VAR_runner_principal` optionally grants schema use, read access to raw and read/write access to processed. The principal must already have catalog access. This setting does not change the job identity or grant endpoint access.
 
 ## CI/CD
 
-[GitHub Actions](.github/workflows/demo.yml) checks Python, the artifact tests, Terraform formatting and validation, and the bundle schema. Pull requests run only these checks on hosted runners, without workspace secrets.
+[GitHub Actions](.github/workflows/demo.yml) uses the same uv lockfile for both jobs. CI checks the Python package, the saved example, Terraform and the bundle schema. Deployment installs only the runtime dependencies. Pull requests run only these checks on hosted runners, without workspace secrets.
 
 After checks pass, the owner can deploy from main by pushing a commit or starting the workflow manually. [The deployment step](deploy_bundle.py) verifies the document digest and the bound job ID, applies the saved bundle plan and runs a storage probe. It rejects a new job, deletion or replacement. The probe consumes compute without requesting another embedding. The job still uses the original personal workspace identity.
 

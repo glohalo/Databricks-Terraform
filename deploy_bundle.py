@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from pipeline import ROOT, bundle, check_job
+from pipeline import ROOT, bundle, check_job, probe_bundle
 
 
 def deploy() -> None:
@@ -45,7 +45,7 @@ def deploy() -> None:
             capture=True,
         )
     print("Bundle deployed. Starting the storage probe.", flush=True)
-    bundle("run", "embed", "--params", "probe_only=true", capture=True)
+    probe_bundle()
     print("Probe passed. No embedding was requested.")
 
 

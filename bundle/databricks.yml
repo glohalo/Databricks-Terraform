@@ -17,6 +17,12 @@ variables:
 workspace:
   root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
 
+artifacts:
+  workflow:
+    type: whl
+    path: ..
+    build: uv build --wheel
+
 resources:
   jobs:
     embed:
@@ -26,8 +32,15 @@ resources:
       parameters:
         - name: probe_only
           default: "false"
+      environments:
+        - environment_key: document_workflow
+          spec:
+            environment_version: '5'
+            dependencies:
+              - ../dist/*.whl
       tasks:
         - task_key: probe_and_embed
+          environment_key: document_workflow
           notebook_task:
             notebook_path: ./embed.py
             base_parameters:
