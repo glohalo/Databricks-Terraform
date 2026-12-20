@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
-from embed import run
+from bundle.embed import run
 
 
 class DemoTests(unittest.TestCase):

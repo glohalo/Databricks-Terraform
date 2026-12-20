@@ -1,0 +1,62 @@
+name: Databricks & Terraform
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.15.9
+          terraform_wrapper: false
+      - uses: databricks/setup-cli@v1.13.0
+        with:
+          version: "1.13.0"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python pipeline.py check
+
+  deploy:
+    needs: check
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      github.event.repository.private &&
+      vars.DEMO_CD_ENABLED == 'true'
+    environment: personal
+    runs-on: [self-hosted, Windows, databricks-demo]
+    concurrency:
+      group: personal-databricks-terraform
+      cancel-in-progress: false
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy reviewed main and probe the volumes
+        env:
+          DATABRICKS_CONFIG_PROFILE: ${{ vars.DATABRICKS_CONFIG_PROFILE }}
+          TF_VAR_catalog: ${{ vars.DEMO_CATALOG }}
+          TF_STATE_PATH: ${{ vars.TF_STATE_PATH }}
+          DEMO_JOB_ID: ${{ vars.DEMO_JOB_ID }}
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe pipeline.py deploy

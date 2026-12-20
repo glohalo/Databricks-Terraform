@@ -1,64 +1,71 @@
 # Databricks & Terraform
 
-Can the job read the right document and write to storage before it calls a model?
-
-This small Databricks job turns Gloria Carrascal’s Spanish article *El rol de los profesores en la era digital* (12 April 2025) into one document embedding. The vector represents the whole article. There is no chunking, vector index or chatbot.
+One Spanish article, one document embedding. I used *El rol de los profesores en la era digital* by Gloria Carrascal (12 April 2025) to test whether a job can verify its input and storage before making a model request.
 
 ```text
-Terraform  →  schema + volumes + article + notebook + serverless job
-                                   │
-                     raw/profesores.txt
-                                   ↓
-                     Check SHA-256 and UTF-8
-                     Test processed write/read/delete
-                                   ↓
-                     One multilingual model request
-                                   ↓
-                     processed/profesores.json
+Terraform                         Databricks bundle
+  workspace.embedding_demo          job: Databricks & Terraform
+  ├─ raw/profesores.txt ──────────► check SHA-256, UTF-8 and storage
+  │                                     │
+  │                                probe_only? ── yes → stop
+  │                                     │ no
+  │                                embed the article once
+  └─ processed/profesores.json ◄── verify one numeric vector
 ```
 
-The [input](raw/profesores.txt) preserves the Spanish text. Duplicate attribution, repeated pull quotes and extra whitespace were removed. The [notebook](embed.py) checks the exact file hash supplied by [Terraform](infra/main.tf). A failed check stops the job before the model call.
+| Layer | What it owns |
+| --- | --- |
+| [Terraform](infra/main.tf) | Schema, managed volumes, article upload, deletion protection and optional grants. Outputs supply the two paths and input hash. |
+| [Databricks Asset Bundle](bundle/databricks.yml) | Serverless job, [notebook](bundle/embed.py), endpoint, parameters, timeout and concurrency. The Databricks SDK comes with the runtime. |
+| [Pipeline](pipeline.py) | Tests, infrastructure plan and apply, bundle validation and deployment, then a storage probe. No model request during deployment. |
 
-## Verified example
+The [cleaned article](raw/profesores.txt) retains the Spanish text. I removed the duplicate byline, repeated pull quotes and excess whitespace. The first personal workspace run produced [one 1,024-dimensional vector](examples/profesores.json) from 6,519 characters. The saved example is linked to the exact input by SHA-256. No chunking or vector index is involved.
 
-In a personal Databricks workspace, the probe passed and the job converted the complete 6,519-character article into [one 1,024-dimensional vector](examples/profesores.json). I downloaded both volume files, compared the input byte for byte with the original demo file and verified every value in the output. A second Terraform plan found no changes.
+## Check the project
 
-## Run locally
-
-Python 3.10+ and the standard library are enough for the unit tests. The tests check the saved example and use a fake model and temporary storage for the job logic. They never call Databricks.
+Run from the root with Python 3.13, Terraform 1.7+ and Databricks CLI 1.13.0. The checks use no workspace credentials. Package and provider installation needs internet access.
 
 ```powershell
-python -m unittest discover -s tests -v
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe pipeline.py check
 ```
 
-## Run in Databricks
+## Deploy or run
 
-Use a workspace with serverless jobs and access to the [Qwen3 embedding endpoint](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models). You need permission to create a schema in an existing catalog, write a notebook in your home folder and run a job. A run uses serverless compute and model inference. Nothing is scheduled.
-
-Install Terraform 1.5+ and the Databricks CLI. From the repository root in PowerShell, choose a workspace profile and catalog. Use a fresh checkout for a different workspace so it has separate local Terraform state.
+Choose a named CLI profile and existing catalog. Use the same identity and local state on every deployment. The bundle stores its state in the deployer's home directory. A different user gets a separate deployment.
 
 ```powershell
-$env:TF_VAR_profile = "personal"
+$env:DATABRICKS_CONFIG_PROFILE = "personal"  # replace with your CLI profile
 $env:TF_VAR_catalog = "workspace"
-databricks auth login --profile $env:TF_VAR_profile
-databricks current-user me --profile $env:TF_VAR_profile
-terraform -chdir=infra init
-terraform -chdir=infra plan "-out=demo.tfplan"
+databricks current-user me --profile $env:DATABRICKS_CONFIG_PROFILE
 ```
 
-Review the plan. A new deployment creates six resources in the existing workspace. The schema name is `embedding_demo`. Check that it and the home notebook `databricks-terraform-embed` are free before applying. Keep state, plans and credentials private.
+For the **existing deployment**, use the job ID shown in Jobs & Pipelines. Run only the command you need.
 
 ```powershell
-terraform -chdir=infra apply demo.tfplan
-$job = terraform -chdir=infra output -raw job_id
-databricks jobs run-now $job --profile $env:TF_VAR_profile
-terraform -chdir=infra output -raw result_file
+$env:DEMO_JOB_ID = "<existing job ID>"
+.\.venv\Scripts\python.exe pipeline.py deploy  # both layers and a probe
+.\.venv\Scripts\python.exe pipeline.py probe   # only check the two volumes
+.\.venv\Scripts\python.exe pipeline.py run     # generate and replace the embedding
 ```
 
-To test just the volume connection, use **Run now with different parameters** on the job and set `probe_only` to `true`. This still uses compute. The probe checks the file and storage access. Endpoint access is tested only during inference.
+For a **fresh workspace only**, start in a clean checkout with no existing state or DEMO_JOB_ID. Confirm the schema name is unused and run `python pipeline.py bootstrap` with the virtual environment active. Save the job ID from the bundle summary. The identity needs permission to create the schema, use serverless jobs and query the [embedding endpoint](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models). The probe uses compute. Only a full run requests model inference.
 
-## Inspect the result
+The owner already has access. For a separate runner, `TF_VAR_runner_principal` optionally grants schema use, read access to raw and read/write access to processed. The principal must already have catalog access. This setting does not change the job identity or grant endpoint access.
 
-Open **Catalog → workspace → embedding_demo → processed → profesores.json** (replace `workspace` if needed). The file contains the source filename, SHA-256, character count, endpoint, dimension count and a single numeric array. The job output shows the metadata only. Each successful full run writes the same output path and verifies it by reading it back. A repeat run requests inference again.
+## CI/CD
 
-The volumes belong to this demo. Keep unrelated data outside them. Review a destroy plan before removing any resources, since deleting the managed volumes can remove their contents.
+[GitHub Actions](.github/workflows/demo.yml) runs tests, Ruff, Terraform checks and CLI schema validation on pull requests and pushes to main. Deployment is opt-in. The local deployment runs the same checks. It rejects resource deletions and replacements, unexpected jobs and changes to the bound job ID. Terraform applies before the bundle. If the second step fails, inspect the error and rerun after fixing it.
+
+The optional deployment job targets a trusted, private repository and a dedicated Windows runner. This keeps the original personal workspace identity and persistent Terraform state. Do not register this runner on a public repository or use it for untrusted pull requests.
+
+1. Protect main and the `personal` environment. Restrict its deployments to main and configure a reviewer. Set up a trusted runner with the `databricks-demo` label, PowerShell 7, Python, Terraform, the Databricks CLI and the same authenticated profile.
+2. Set environment variables in GitHub Actions for `DATABRICKS_CONFIG_PROFILE`, `DEMO_CATALOG`, `DEMO_JOB_ID` and `TF_STATE_PATH`. The last value points to the existing absolute path of `infra/terraform.tfstate` outside the disposable runner checkout. Use a single state file. Never commit it, copy it into the runner checkout or run concurrent deployments.
+3. Set the repository variable `DEMO_CD_ENABLED` to `true` when ready. Pushes to main and manual dispatches on main then deploy after the checks pass. Leave this off for a public portfolio.
+
+## Migration record
+
+I bound the existing job using [bundle deployment bind](https://docs.databricks.com/aws/en/dev-tools/cli/bundle-commands#databricks-bundle-deployment-bind), then used Terraform [removed blocks](https://developer.hashicorp.com/terraform/language/block/removed) to release the job and notebook without deleting them. The original job ID and previous run history were preserved. The job now references the bundle copy. The old home notebook remains as an inactive copy. Do not bind the job again or run the old Terraform configuration.
+
+Keep local plans, state and credentials private. The demo has no schedule. Each full run overwrites only the demo result in the processed volume.

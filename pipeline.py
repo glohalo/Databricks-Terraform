@@ -1,0 +1,155 @@
+"""Run checks, deploy both layers, or start the job using the same TF outputs."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parent
+INFRA = ROOT / "infra"
+BUNDLE = ROOT / "bundle"
+TARGET = "personal"
+
+
+def command(*args: str, cwd: Path = ROOT, capture: bool = False) -> str:
+    result = subprocess.run(
+        args,
+        check=True,
+        cwd=cwd,
+        stdout=subprocess.PIPE if capture else None,
+        text=True,
+        encoding="utf-8",
+    )
+    return result.stdout or ""
+
+
+def tf(*args: str, capture: bool = False) -> str:
+    return command("terraform", *args, cwd=INFRA, capture=capture)
+
+
+def bundle(action: str, *args: str, capture: bool = False) -> str:
+    return command(
+        "databricks", "bundle", action, "-t", TARGET, *args, cwd=BUNDLE, capture=capture
+    )
+
+
+def check() -> None:
+    import jsonschema_rs
+    import yaml
+
+    command(sys.executable, "-m", "ruff", "check", ".")
+    command(sys.executable, "-m", "ruff", "format", "--check", ".")
+    command(sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v")
+    tf("fmt", "-check")
+    tf("init", "-backend=false", "-input=false", "-lockfile=readonly")
+    tf("validate")
+    schema = json.loads(command("databricks", "bundle", "schema", capture=True))
+    config = yaml.safe_load((BUNDLE / "databricks.yml").read_text(encoding="utf-8"))
+    jsonschema_rs.validate(schema, config)
+    print("Bundle YAML matches the installed CLI schema.")
+
+
+def configure() -> None:
+    profile = os.environ.get("DATABRICKS_CONFIG_PROFILE")
+    if not profile or not os.environ.get("TF_VAR_catalog"):
+        raise ValueError("Set DATABRICKS_CONFIG_PROFILE and TF_VAR_catalog first.")
+    os.environ["TF_VAR_profile"] = profile
+    args = []
+    state = os.environ.get("TF_STATE_PATH")
+    if state:
+        path = Path(state)
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError(
+                "TF_STATE_PATH must point to an existing absolute state file."
+            )
+        args.append(f"-backend-config=path={path}")
+    if os.environ.get("GITHUB_ACTIONS") and not state:
+        raise ValueError("Use persistent Terraform state outside the runner checkout.")
+    tf("init", "-input=false", "-reconfigure", "-lockfile=readonly", *args)
+
+
+def load_outputs() -> None:
+    outputs = json.loads(tf("output", "-json", capture=True))
+    for key in ("raw_file", "source_hash", "output_dir"):
+        os.environ[f"BUNDLE_VAR_{key}"] = outputs[key]["value"]
+
+
+def check_changes(plan: dict) -> None:
+    for resource in plan.get("resource_changes", []):
+        actions = resource["change"]["actions"]
+        if not set(actions) <= {"no-op", "read", "create", "update"}:
+            raise ValueError(
+                f"Review Terraform change manually: {resource['address']} {actions}"
+            )
+
+
+def check_job(plan: dict, expected: str) -> None:
+    changes = plan["plan"]
+    if set(changes) != {"resources.jobs.embed"}:
+        raise ValueError("Expected only the embedding job.")
+    job = changes["resources.jobs.embed"]
+    if expected:
+        if (
+            job["action"] not in ("skip", "update")
+            or str(job["remote_state"]["job_id"]) != expected
+        ):
+            raise ValueError("Refusing to replace or duplicate the bound job.")
+    elif job["action"] != "create":
+        raise ValueError("Bootstrap is only for a new job.")
+
+
+def deploy(bootstrap: bool) -> None:
+    expected = os.environ.get("DEMO_JOB_ID", "")
+    if bootstrap and (expected or os.environ.get("GITHUB_ACTIONS")):
+        raise ValueError("Bootstrap is only for a new local deployment.")
+    if not bootstrap:
+        if not expected.isdigit():
+            raise ValueError("Set DEMO_JOB_ID to the bound job ID.")
+        load_outputs()
+        summary = json.loads(bundle("summary", "-o", "json", capture=True))
+        if str(summary["resources"]["jobs"]["embed"].get("id")) != expected:
+            raise ValueError("Check your profile, bundle target and DEMO_JOB_ID.")
+
+    with TemporaryDirectory() as work:
+        infra_plan = str(Path(work) / "infra.tfplan")
+        tf("plan", "-input=false", f"-out={infra_plan}")
+        check_changes(json.loads(tf("show", "-json", infra_plan, capture=True)))
+        tf("apply", "-input=false", infra_plan)
+        load_outputs()
+        bundle("validate")
+        plan = bundle("plan", "-o", "json", capture=True)
+        check_job(json.loads(plan), expected)
+        saved = Path(work) / "bundle.json"
+        saved.write_text(plan, encoding="utf-8")
+        bundle(
+            "deploy", "--plan", str(saved), "--fail-on-active-runs", "--auto-approve"
+        )
+        bundle("summary")
+    bundle("run", "embed", "--params", "probe_only=true")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "action", choices=["check", "bootstrap", "deploy", "probe", "run"]
+    )
+    action = parser.parse_args().action
+    if action in ("check", "bootstrap", "deploy"):
+        check()
+    if action == "check":
+        return
+    configure()
+    if action in ("bootstrap", "deploy"):
+        deploy(bootstrap=action == "bootstrap")
+    else:
+        load_outputs()
+        bundle(
+            "run", "embed", "--params", f"probe_only={str(action == 'probe').lower()}"
+        )
+
+
+if __name__ == "__main__":
+    main()
