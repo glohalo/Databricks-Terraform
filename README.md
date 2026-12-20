@@ -56,13 +56,22 @@ The owner already has access. For a separate runner, `TF_VAR_runner_principal` o
 
 ## CI/CD
 
-[GitHub Actions](.github/workflows/demo.yml) runs tests, Ruff, Terraform checks and CLI schema validation on pull requests and pushes to main. Deployment is opt-in. The local deployment runs the same checks. It rejects resource deletions and replacements, unexpected jobs and changes to the bound job ID. Terraform applies before the bundle. If the second step fails, inspect the error and rerun after fixing it.
+[GitHub Actions](.github/workflows/demo.yml) checks Python, the artifact tests, Terraform formatting and validation, and the bundle schema. Pull requests run only these checks on hosted runners, without workspace secrets.
 
-The optional deployment job targets a trusted, private repository and a dedicated Windows runner. This keeps the original personal workspace identity and persistent Terraform state. Do not register this runner on a public repository or use it for untrusted pull requests.
+After checks pass, the owner can deploy from main by pushing a commit or starting the workflow manually. [The deployment step](deploy_bundle.py) verifies the document digest and the bound job ID, applies the saved bundle plan and runs a storage probe. It rejects a new job, deletion or replacement. The probe consumes compute without requesting another embedding. The job still uses the original personal workspace identity.
 
-1. Protect main and the `personal` environment. Restrict its deployments to main and configure a reviewer. Set up a trusted runner with the `databricks-demo` label, PowerShell 7, Python, Terraform, the Databricks CLI and the same authenticated profile.
-2. Set environment variables in GitHub Actions for `DATABRICKS_CONFIG_PROFILE`, `DEMO_CATALOG`, `DEMO_JOB_ID` and `TF_STATE_PATH`. The last value points to the existing absolute path of `infra/terraform.tfstate` outside the disposable runner checkout. Use a single state file. Never commit it, copy it into the runner checkout or run concurrent deployments.
-3. Set the repository variable `DEMO_CD_ENABLED` to `true` when ready. Pushes to main and manual dispatches on main then deploy after the checks pass. Leave this off for a public portfolio.
+### Infrastructure changes
+
+Terraform state stays on the deployment machine. Run the local deployment command above for changes to infrastructure, permissions or the article. Update the three output secrets below if their values changed. A runner with a fresh checkout never applies a second copy of this infrastructure.
+
+### GitHub configuration
+
+- Restrict the `personal` environment to the `main` branch. Set the repository variable `DEMO_CD_ENABLED` to `true` only after configuring the environment.
+- Store `DATABRICKS_HOST`, `DEMO_JOB_ID` and `DATABRICKS_TOKEN` as environment secrets. Use a short-lived workspace token scoped to `jobs` and `workspace`. Keep tokens out of files and command arguments.
+- Store the Terraform outputs `raw_file`, `source_hash` and `output_dir` as environment secrets `RAW_FILE`, `SOURCE_HASH` and `OUTPUT_DIR`.
+- Renew the token before it expires or turn off deployment by setting `DEMO_CD_ENABLED` to `false`. CI continues independently. Treat changes to workflow and deployment code as privileged changes.
+
+The workflow is restricted to this repository. A fork needs its own environment, owner check, workspace and deployment.
 
 ## Migration record
 

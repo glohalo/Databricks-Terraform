@@ -20,6 +20,9 @@ def command(*args: str, cwd: Path = ROOT, capture: bool = False) -> str:
         check=True,
         cwd=cwd,
         stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE
+        if capture and os.environ.get("GITHUB_ACTIONS")
+        else None,
         text=True,
         encoding="utf-8",
     )
