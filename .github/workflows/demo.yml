@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+    paths-ignore:
+      - 'portfolio/**'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:

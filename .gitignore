@@ -14,3 +14,7 @@ __pycache__/
 *.tfstate.lock.info
 /dist/
 *.egg-info/
+
+# Local upload kit
+/portfolio/databricks-iac.zip
+/portfolio/databricks-iac/publishing-guide.txt
