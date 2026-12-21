@@ -1,5 +1,9 @@
 # Databricks & Terraform
 
+[![Python package](docs/assets/python.svg)](src/document_workflow/) [![uv project settings](docs/assets/uv.svg)](pyproject.toml) [![Terraform resources](docs/assets/terraform.svg)](infra/main.tf) [![Databricks bundle](docs/assets/databricks.svg)](bundle/databricks.yml) [![GitHub Actions workflow](docs/assets/githubactions.svg)](.github/workflows/demo.yml) [![Download release v0.1.0](docs/assets/release.svg)](https://github.com/glohalo/Databricks-Terraform/releases/tag/v0.1.0)
+
+<!-- Technology marks from https://simpleicons.org/ . Each logo belongs to its respective owner. -->
+
 [Use your own document](#quick-start) · [Architecture](#architecture-and-engineering-decisions) · [Deploy the demo](#deploy-the-complete-infrastructure) · [Tests](#tests-and-deployment-evidence) · [Releases](#release-history)
 
 ## Project overview
@@ -112,6 +116,12 @@ I separated the storage probe from inference so deployment can verify access wit
 I bound the existing job using [bundle deployment bind](https://docs.databricks.com/aws/en/dev-tools/cli/bundle-commands#databricks-bundle-deployment-bind), then used Terraform [removed blocks](https://developer.hashicorp.com/terraform/language/block/removed) to release the job and notebook without deleting them. The original job ID and previous run history were preserved. The job now references the bundle copy. The old home notebook remains as an inactive copy. Do not bind the job again or run the old Terraform configuration.
 
 </details>
+
+### Why Qwen3-Embedding-0.6B?
+
+I wanted one vector for the entire Spanish article. [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) supports more than 100 languages and has a 32K-token context window. I could keep the original Spanish and send the full article in one request through the [Databricks endpoint](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models) `databricks-qwen3-embedding-0-6b`.
+
+The [saved result](examples/profesores.json) contains 1,024 numbers representing the document as a whole. For search results that point to a specific paragraph, I’d embed passages separately and keep their positions in the source.
 
 <a id="deploy-or-run"></a>
 
