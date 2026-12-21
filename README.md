@@ -90,15 +90,32 @@ For this example the output is `/Volumes/my_catalog/my_schema/processed/my_docum
 
 ## Architecture and engineering decisions
 
-```text
-Terraform                         Databricks bundle
-  workspace.embedding_demo          job: Databricks & Terraform
-  ├─ raw/profesores.txt ──────────► check SHA-256, UTF-8 and storage
-  │                                     │
-  │                                probe_only? ── yes → stop
-  │                                     │ no
-  │                                embed the article once
-  └─ processed/profesores.json ◄── verify one numeric vector
+```mermaid
+flowchart TD
+    subgraph Storage["Unity Catalog"]
+      TF["Terraform · embedding_demo"] --> Raw["raw / profesores.txt"]
+      TF --> Out["processed / output volume"]
+    end
+    subgraph Delivery["GitHub Actions"]
+      Tests["Test the Python package"] --> Wheel["Build the wheel with uv"]
+      Wheel --> Deploy["Deploy the bundle and verify the upload"]
+    end
+    Deploy -->|Deployment probe| Job["Databricks job · import the package"]
+    Manual["On-demand run"] --> Job
+    Job --> Check{"Document and storage checks pass?"}
+    Raw -.->|SHA-256 and UTF-8| Check
+    Out -.->|Write, read and delete| Check
+    Check -->|No| Stop["Stop before inference"]
+    Check -->|Yes| Mode{"Probe only?"}
+    Mode -->|Yes| Report["Verify version, imports and checksum"]
+    Report -->|Mismatch| Stop
+    Report -->|Match| Done["Deployment verified · no inference"]
+    Mode -->|No| Qwen["Qwen3-Embedding-0.6B"]
+    Qwen --> Save["Verify vector and read back saved JSON"]
+    classDef success fill:#e1f4eb,stroke:#167464,color:#134539
+    classDef error fill:#fff0eb,stroke:#b54831,color:#893318
+    class Done,Save success
+    class Stop error
 ```
 
 | Layer | What it owns |
